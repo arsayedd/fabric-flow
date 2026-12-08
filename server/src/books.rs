@@ -17,6 +17,7 @@ use crate::{
     access,
     auth::CurrentUser,
     error::{ApiError, ApiResult},
+    perms::{apply_write, view_for, Matrix},
     AppState,
 };
 
@@ -35,14 +36,16 @@ pub async fn read(
     CurrentUser(user): CurrentUser,
     Path(factory_id): Path<String>,
 ) -> ApiResult<Response> {
-    access::role_in(&state.db, &factory_id, &user.id).await?;
+    let role = access::role_in(&state.db, &factory_id, &user.id).await?;
     let (data, version, updated_at): (Value, i64, chrono::DateTime<chrono::Utc>) =
         sqlx::query_as("SELECT data, version, updated_at FROM books WHERE factory_id = $1")
             .bind(&factory_id)
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(ApiError::not_found)?;
-    Ok(no_store(json!({ "version": version, "updatedAt": updated_at, "data": data })))
+    // كل دور بياخد الدفتر زي ما مصفوفته تسمح — مش الدفتر كله
+    let shown = view_for(&Matrix::for_role(&role, &data), &data);
+    Ok(no_store(json!({ "version": version, "updatedAt": updated_at, "data": shown })))
 }
 
 /// سؤال خفيف بيتسأل كل شوية: «فيه نسخة أجدد من اللي عندي؟»
@@ -114,15 +117,21 @@ pub async fn write(
     .await?
     .ok_or_else(ApiError::not_found)?;
 
+    let matrix = Matrix::for_role(&role, &current);
     if version != input.base_version {
         return Err(ApiError {
             status: StatusCode::CONFLICT,
             message: "فيه تعديل أحدث من جهاز تاني.".into(),
-            body: Some(json!({ "version": version, "data": current })),
+            body: Some(json!({ "version": version, "data": view_for(&matrix, &current) })),
         });
     }
 
-    let adjusted = role != "owner" && guard_owner_fields(&mut next, &current);
+    // كل إضافة وتعديل ومسح بيتسأل عن صلاحيته، والخانات المخفية بتفضل زي ما هي
+    let (applied, mut adjusted) = apply_write(&matrix, &current, next);
+    next = applied;
+    if role != "owner" && guard_owner_fields(&mut next, &current) {
+        adjusted = true;
+    }
     let new_version = version + 1;
     sqlx::query("UPDATE books SET data = $2, version = $3, updated_at = now(), updated_by = $4 WHERE factory_id = $1")
         .bind(&factory_id)
@@ -160,8 +169,8 @@ pub async fn write(
 
     let mut body = json!({ "version": new_version });
     if adjusted {
-        // السيرفر رجّع خانات الصلاحيات زي ما كانت — الواجهة تاخد النسخة دي
-        body["data"] = next;
+        // فيه حاجة اترفضت — الواجهة تاخد نسخة السيرفر (زي ما الدور ده يشوفها)
+        body["data"] = view_for(&matrix, &next);
     }
     Ok(no_store(body))
 }

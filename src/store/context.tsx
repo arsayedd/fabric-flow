@@ -484,7 +484,13 @@ function boot(): Boot {
   const key = ws?.dbKey ?? LEGACY_DB_KEY;
   const data = readDb(key) ?? emptyShell();
   // جلسة محفوظة لمصنع تاني مش بتنفع للمصنع ده
-  const keep = !session?.factoryId || !ws || session.factoryId === ws.factoryId;
+  let keep = !session?.factoryId || !ws || session.factoryId === ws.factoryId;
+  /*
+   * ولا جلسة حساب تاني اتفتح على نفس الجهاز، ولا جلسة بدور غير اللي
+   * المصنع مديهوله دلوقتي (الدور اتغيّر، أو جلسة قديمة اتحفظت غلط).
+   */
+  const me = loadAccounts().find((a) => a.id === current.userId) ?? null;
+  if (keep && session && ws?.cloud && me && (session.email !== me.email || session.role !== roleIn(ws, me.id))) keep = false;
   let live = keep ? session : null;
 
   /*
@@ -498,10 +504,16 @@ function boot(): Boot {
     const allowed = !ws.ownerId || (!!user && (ws.ownerId === user.id || ws.access.some((a) => a.userId === user.id)));
     if (allowed) {
       const role = user ? roleIn(ws, user.id) : "owner";
-      const member =
-        (user ? data.members.find((m) => m.email === user.email) : null) ??
-        data.members.find((m) => m.role === role) ??
-        data.members[0];
+      /* زي enterWorkspace: الحساب يدخل بنفسه وبدوره، مش باسم أول موظف (صاحب المصنع) */
+      const member: Member | undefined = user
+        ? (data.members.find((m) => m.email === user.email) ?? {
+            id: user.id,
+            factoryId: data.factory.id,
+            email: user.email,
+            name: user.fullName,
+            role,
+          })
+        : (data.members.find((m) => m.role === role) ?? data.members[0]);
       if (member) {
         live = { memberId: member.id, email: member.email, name: member.name, role: member.role, factoryId: member.factoryId };
       }

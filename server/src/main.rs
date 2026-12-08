@@ -11,6 +11,7 @@ mod access;
 mod auth;
 mod books;
 mod error;
+mod perms;
 mod workspaces;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
