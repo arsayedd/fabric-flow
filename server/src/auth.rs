@@ -100,7 +100,7 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    fn hit(&self, key: &str, max: u32, window: Duration) -> bool {
+    pub(crate) fn hit(&self, key: &str, max: u32, window: Duration) -> bool {
         let mut map = self.hits.lock().unwrap();
         let now = Instant::now();
         if map.len() > 50_000 {
@@ -115,7 +115,7 @@ impl Limiter {
     }
 }
 
-fn client_ip(headers: &HeaderMap, addr: &SocketAddr) -> String {
+pub(crate) fn client_ip(headers: &HeaderMap, addr: &SocketAddr) -> String {
     // السيرفر بيسمع على localhost بس، فالهيدر ده جاي من نجينكس ومش من المستخدم
     headers
         .get("x-real-ip")
@@ -137,7 +137,7 @@ fn throttle(state: &AppState, headers: &HeaderMap, addr: &SocketAddr, email: &st
 
 /* ── كلمة السر والجلسة ─────────────────────────────────── */
 
-async fn hash_password(password: String) -> ApiResult<String> {
+pub(crate) async fn hash_password(password: String) -> ApiResult<String> {
     tokio::task::spawn_blocking(move || {
         let salt = SaltString::generate(&mut OsRng);
         Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string())
@@ -169,7 +169,7 @@ fn dummy_hash() -> String {
     .clone()
 }
 
-fn hash_token(token: &str) -> String {
+pub(crate) fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
@@ -231,7 +231,7 @@ pub fn valid_email(email: &str) -> bool {
 }
 
 /// نفس شروط `checkPassword` في الواجهة.
-fn strong_password(p: &str) -> bool {
+pub(crate) fn strong_password(p: &str) -> bool {
     p.chars().count() >= 8
         && p.chars().any(|c| c.is_ascii_uppercase())
         && p.chars().any(|c| c.is_ascii_lowercase())

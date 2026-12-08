@@ -17,6 +17,7 @@ sha2 = "0.10"
 hex = "0.4"
 tower-http = { version = "0.6", features = ["limit", "trace"] }
 tracing = "0.1"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.release]

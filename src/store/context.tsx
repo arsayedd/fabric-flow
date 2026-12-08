@@ -596,7 +596,9 @@ type FactoryApi = {
   inviteTeam: (rows: TeamRow[]) => void;
   verifyEmail: (code: string) => void;
   resendVerification: () => string;
-  startReset: (email: string) => string;
+  /** بيرجّع الكود لو الحساب على الجهاز بس (مفيش إيميل)، و`null` لو الكود اتبعت على الإيميل */
+  startReset: (email: string) => Promise<string | null>;
+  checkReset: (email: string, code: string) => Promise<void>;
   finishReset: (email: string, code: string, password: string) => Promise<void>;
   login: (member: Member) => void;
   logout: () => void;
@@ -1494,26 +1496,41 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
         persistAccounts(accounts.map((a) => (a.id === user.id ? { ...a, verifyCode: code, verifySentAt: new Date().toISOString() } : a)));
         return code;
       },
-      startReset: (email) => {
+      startReset: async (email) => {
         const clean = email.trim().toLowerCase();
-        if (cloudOn() && clean !== DEMO_LOGIN.email && !accounts.some((a) => a.email === clean && !a.cloud)) {
-          throw new Error("استرجاع كلمة السر بالإيميل لسه بيتجهّز — كلّم الدعم يغيّرهالك.");
+        const local = accounts.find((a) => a.email === clean && !a.cloud);
+        if (cloudOn() && !local) {
+          // السيرفر بيرد نفس الرد سواء الإيميل متسجل أو لأ
+          await request("POST", "/auth/reset/start", { email: clean });
+          return null;
         }
-        const account = accounts.find((a) => a.email === clean);
-        if (!account) throw new Error("مفيش حساب بالإيميل ده على الجهاز.");
+        if (!local) throw new Error("مفيش حساب بالإيميل ده على الجهاز.");
         const code = sixDigitCode();
-        persistAccounts(accounts.map((a) => (a.id === account.id ? { ...a, verifyCode: code, verifySentAt: new Date().toISOString() } : a)));
+        persistAccounts(accounts.map((a) => (a.id === local.id ? { ...a, verifyCode: code, verifySentAt: new Date().toISOString() } : a)));
         return code;
+      },
+      checkReset: async (email, code) => {
+        const clean = email.trim().toLowerCase();
+        const local = accounts.find((a) => a.email === clean && !a.cloud);
+        if (cloudOn() && !local) {
+          await request("POST", "/auth/reset/check", { email: clean, code: code.trim() });
+          return;
+        }
+        if (!local?.verifyCode || local.verifyCode !== code.trim()) throw new Error("الكود غلط أو منتهي.");
       },
       finishReset: async (email, code, password) => {
         const clean = email.trim().toLowerCase();
-        const account = accounts.find((a) => a.email === clean);
-        if (!account) throw new Error("مفيش حساب بالإيميل ده.");
-        if (!account.verifyCode || account.verifyCode !== code.trim()) throw new Error("الكود غلط أو منتهي.");
         if (!checkPassword(password).ok) throw new Error("كلمة السر الجديدة مش مطابقة للشروط.");
+        const local = accounts.find((a) => a.email === clean && !a.cloud);
+        if (cloudOn() && !local) {
+          await request("POST", "/auth/reset/finish", { email: clean, code: code.trim(), password });
+          return;
+        }
+        if (!local) throw new Error("مفيش حساب بالإيميل ده.");
+        if (!local.verifyCode || local.verifyCode !== code.trim()) throw new Error("الكود غلط أو منتهي.");
         const salt = randomSalt();
         const passwordHash = await hashPassword(password, salt);
-        persistAccounts(accounts.map((a) => (a.id === account.id ? { ...a, salt, passwordHash, verifyCode: null } : a)));
+        persistAccounts(accounts.map((a) => (a.id === local.id ? { ...a, salt, passwordHash, verifyCode: null } : a)));
       },
       login,
       logout: () => setSession(null),
