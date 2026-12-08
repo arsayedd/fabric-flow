@@ -36,6 +36,8 @@ export type UserAccount = {
   verifySentAt: string | null;
   termsAcceptedAt: string;
   createdAt: string;
+  /** الحساب على السيرفر — كلمة السر هناك، مش على الجهاز */
+  cloud?: boolean;
 };
 
 /** الدول اللي بنسأل عنها — الكود بيتخزن مستقل عن الرقم عشان يتصل بيه بعد كده */
@@ -306,6 +308,10 @@ export type Workspace = {
   access: { userId: string; role: "owner" | "accountant" | "supervisor" }[];
   createdAt: string;
   lastAccessAt: string | null;
+  /** المصنع ده على السيرفر — الجهاز شايل منه نسخة كاش بس */
+  cloud?: boolean;
+  /** دور الحساب الداخل في المصنع، زي ما السيرفر قاله */
+  role?: "owner" | "accountant" | "supervisor";
 };
 
 export type CurrentState = { userId: string | null; factoryId: string | null; remember: boolean };

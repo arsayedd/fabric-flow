@@ -77,11 +77,11 @@ export function WorkspaceSwitcher({ tone = "dark" }: { tone?: "dark" | "light" }
           {rows.map((w) => (
             <button
               key={w.factoryId}
-              onClick={() => {
+              onClick={async () => {
                 setOpen(false);
                 if (w.factoryId === account.workspace?.factoryId) return;
                 try {
-                  enterWorkspace(w.factoryId);
+                  await enterWorkspace(w.factoryId);
                   nav("/");
                 } catch (err) {
                   toast.error(err instanceof Error ? err.message : "مش قادر يفتح المصنع.");

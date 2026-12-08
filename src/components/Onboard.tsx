@@ -164,7 +164,11 @@ export function VerifyEmailCard() {
     return () => window.clearTimeout(t);
   }, [wait]);
 
-  if (!user || user.emailVerified) return null;
+  /*
+   * حساب السيرفر: التأكيد هيبقى برسالة إيميل حقيقية لما سيرفر الإيميل
+   * يتوصّل. لحد ساعتها مابنعرضش كارت كود ماحدش هيبعته.
+   */
+  if (!user || user.emailVerified || user.cloud) return null;
 
   return (
     <section className="rounded-lg border border-accent/30 bg-accent-soft p-5">

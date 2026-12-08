@@ -37,6 +37,8 @@ export default defineConfig({
          * ييجي من برّه. والتفاصيل في `public/sw-reload.js`.
          */
         importScripts: ["/sw-reload.js"],
+        // طلبات السيرفر مابتعدّيش على الكاش ولا بترجع الـindex مكانها
+        navigateFallbackDenylist: [/^\/api\//],
       },
       manifest: {
         name: "صنعة — نظام إدارة خطوط الإنتاج",
@@ -69,11 +71,23 @@ export default defineConfig({
     strictPort: true,
     // عشان نفق trycloudflare يعدّي لما نشارك السيستم مع حد يجربه
     allowedHosts: [".trycloudflare.com"],
+    /*
+     * التطوير محليًا قصاد سيرفر صنعة: `SANAA_API_PROXY=http://127.0.0.1:8791 npm run dev`
+     * (مثلًا عبر نفق SSH لنسخة الاختبار). من غيره `/api` مش موجود والنظام
+     * بيشتغل محلي بالكامل من الكاش زي الأول.
+     */
+    proxy: process.env.SANAA_API_PROXY ? { "/api": { target: process.env.SANAA_API_PROXY, changeOrigin: true } } : undefined,
   },
   preview: {
     host: "0.0.0.0",
     port: 43127,
     strictPort: true,
     allowedHosts: [".trycloudflare.com"],
+    /*
+     * التطوير محليًا قصاد سيرفر صنعة: `SANAA_API_PROXY=http://127.0.0.1:8791 npm run dev`
+     * (مثلًا عبر نفق SSH لنسخة الاختبار). من غيره `/api` مش موجود والنظام
+     * بيشتغل محلي بالكامل من الكاش زي الأول.
+     */
+    proxy: process.env.SANAA_API_PROXY ? { "/api": { target: process.env.SANAA_API_PROXY, changeOrigin: true } } : undefined,
   },
 });

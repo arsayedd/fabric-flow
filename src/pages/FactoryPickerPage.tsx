@@ -32,9 +32,9 @@ export function FactoryPickerPage() {
           return (
             <button
               key={w.factoryId}
-              onClick={() => {
+              onClick={async () => {
                 try {
-                  enterWorkspace(w.factoryId);
+                  await enterWorkspace(w.factoryId);
                   nav("/");
                 } catch (err) {
                   toast.error(err instanceof Error ? err.message : "مش قادر يفتح المصنع.");
