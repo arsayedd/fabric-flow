@@ -6,6 +6,7 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { registerServiceWorker } from "./lib/service-worker";
 import { FactoryProvider } from "./store/context";
+import { hydrate } from "./store/cloudsync";
 import { PermissionError } from "./store/permissions";
 import "./index.css";
 
@@ -28,7 +29,14 @@ window.addEventListener("unhandledrejection", (e) => showRefusal(e.reason, () =>
 
 registerServiceWorker();
 
-createRoot(document.getElementById("root")!).render(
+/*
+ * قبل أول رندر بنسأل السيرفر مين داخل ونحدّث الكاش على الجهاز، عشان
+ * `boot()` يلاقي الحساب والمصنع ودفتره جاهزين. ولو السيرفر اتأخر أكتر من
+ * ٤ ثواني، النظام يفتح من النسخة اللي على الجهاز ومايستناش.
+ */
+const ready = Promise.race([hydrate(), new Promise((r) => setTimeout(r, 4000))]);
+
+void ready.finally(() => createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
       {/*
@@ -45,4 +53,4 @@ createRoot(document.getElementById("root")!).render(
       </ErrorBoundary>
     </BrowserRouter>
   </StrictMode>,
-);
+));

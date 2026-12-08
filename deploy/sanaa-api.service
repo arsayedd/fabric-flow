@@ -1,0 +1,20 @@
+[Unit]
+Description=Sanaa API (Rust)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/opt/sanaa/api.env
+ExecStart=/usr/local/bin/sanaa-api
+User=sanaa
+Group=sanaa
+Restart=always
+RestartSec=2
+MemoryMax=200M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

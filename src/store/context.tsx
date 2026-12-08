@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { cairoToday, moneyPlain, nid, qty } from "@/lib/utils";
+import { api as request, ApiError, cloudOn, OfflineError, writeSync } from "@/lib/cloud";
+import { adoptMe, dropCloud, pullBook, useCloudSync, type Me } from "./cloudsync";
+import { toast } from "sonner";
 import {
   accountBalance,
   allAccountBalances,
@@ -573,9 +576,9 @@ type FactoryApi = {
   signUp: (account: SignUpInput, factory: FactoryInput) => Promise<void>;
   signIn: (email: string, password: string, remember: boolean) => Promise<Workspace[]>;
   signOut: () => void;
-  enterWorkspace: (factoryId: string) => void;
+  enterWorkspace: (factoryId: string) => Promise<void>;
   leaveWorkspace: () => void;
-  createWorkspace: (factory: FactoryInput) => void;
+  createWorkspace: (factory: FactoryInput) => Promise<void>;
   updateWorkspace: (patch: Partial<Workspace>) => void;
   setModules: (modules: ModuleKey[]) => void;
   inviteTeam: (rows: TeamRow[]) => void;
@@ -1083,6 +1086,29 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
   const user = accounts.find((a) => a.id === current.userId) ?? null;
   const workspace = workspaces.find((w) => w.factoryId === current.factoryId) ?? null;
 
+  /** الحساب على السيرفر: نقرا اللي `adoptMe`/`dropCloud` كتبوه على الجهاز */
+  const reloadLocal = () => {
+    setAccounts(loadAccounts());
+    setWorkspaces(loadWorkspaces());
+    setCurrent(loadCurrent());
+  };
+
+  /** الجلسة انتهت أو الصلاحية اتشالت وهو جوه المصنع */
+  const lostCloud = () => {
+    toast.error("الجلسة انتهت أو صلاحيتك على المصنع اتغيّرت — ادخل تاني.");
+    dropCloud();
+    setSession(null);
+    setBook({ key: "", data: emptyShell() });
+    reloadLocal();
+  };
+
+  useCloudSync(
+    workspace,
+    book.data,
+    (data) => setBook((b) => (b.key && b.data.factory?.id === data.factory?.id ? { ...b, data } : b)),
+    lostCloud,
+  );
+
   /**
    * فتح مصنع: بنقرأ دفتره من مفتاحه، وبنبني الجلسة من عضويّة الحساب فيه.
    *
@@ -1097,10 +1123,20 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
     const data = readDb(ws.dbKey) ?? (factoryId === FID ? demoDb() : null);
     if (!data?.factory) throw new Error("بيانات المصنع ده مش موجودة على الجهاز.");
     const role = account ? roleIn(ws, account.id) : "owner";
-    const member =
-      (account ? data.members.find((m) => m.email === account.email) : null) ??
-      data.members.find((m) => m.role === role) ??
-      data.members[0];
+    /*
+     * الحساب بيدخل بنفسه، مش باسم موظف تاني. لو إيميله مش في قائمة
+     * الموظفين لسه (دعوة لسه مااتقبلتش)، بيدخل بالدور اللي المصنع مديهوله
+     * — مش بأول موظف في القائمة، اللي غالبًا صاحب المصنع.
+     */
+    const member: Member | undefined = account
+      ? (data.members.find((m) => m.email === account.email) ?? {
+          id: account.id,
+          factoryId,
+          email: account.email,
+          name: account.fullName,
+          role,
+        })
+      : (data.members.find((m) => m.role === role) ?? data.members[0]);
     setBook({ key: ws.dbKey, data });
     setMissing(null);
     persistCurrent({ userId: account?.id ?? current.userId, factoryId, remember: current.remember });
@@ -1133,7 +1169,7 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
   };
 
   /** إنشاء مصنع كامل: بيانات + workspace + مفتاح تخزين مستقل + جلسة مالك */
-  const spawnFactory = (input: FactoryInput, owner: UserAccount | null): Workspace => {
+  const buildFactory = (input: FactoryInput, owner: UserAccount | null): { row: Workspace; data: Db } => {
     const name = input.name.trim();
     if (!name) throw new Error("اسم المصنع مطلوب.");
     if (input.website && !isUrl(input.website)) throw new Error("لينك الموقع مش مظبوط.");
@@ -1176,13 +1212,60 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
       createdAt: new Date().toISOString(),
       lastAccessAt: new Date().toISOString(),
     };
+    return { row, data };
+  };
 
-    persistWorkspaces([row, ...workspaces]);
+  const activateFactory = (row: Workspace, data: Db, owner: UserAccount | null, rows: Workspace[]) => {
+    persistWorkspaces([row, ...rows.filter((w) => w.factoryId !== row.factoryId)]);
     setBook({ key: row.dbKey, data });
     setMissing(null);
-    persistCurrent({ userId: owner?.id ?? current.userId, factoryId, remember: current.remember });
-    login(members[0]);
+    persistCurrent({ userId: owner?.id ?? current.userId, factoryId: row.factoryId, remember: current.remember });
+    login(data.members[0]);
+  };
+
+  const spawnFactory = (input: FactoryInput, owner: UserAccount | null): Workspace => {
+    const { row, data } = buildFactory(input, owner);
+    activateFactory(row, data, owner, workspaces);
     return row;
+  };
+
+  /**
+   * نفس `spawnFactory` بس المصنع بيتعمل على السيرفر الأول. لو السيرفر رفض
+   * (الـsubdomain اتاخد من حد تاني مثلًا) مافيش حاجة بتتكتب على الجهاز.
+   */
+  const spawnCloudFactory = async (input: FactoryInput, owner: UserAccount, rows: Workspace[]) => {
+    const { row, data } = buildFactory(input, owner);
+    const saved = await request<Workspace & { version: number }>("POST", "/workspaces", { workspace: row, data });
+    const cloudRow: Workspace = { ...row, ...saved, dbKey: row.dbKey, cloud: true, lastAccessAt: new Date().toISOString() };
+    localStorage.setItem(row.dbKey, JSON.stringify(data));
+    writeSync(row.factoryId, { version: saved.version, dirty: false });
+    activateFactory(cloudRow, data, owner, rows);
+  };
+
+  /** رسالة الخطأ اللي بتظهر لو السيرفر مش واصل وقت حاجة لازم تتعمل عليه */
+  const cloudFail = (e: unknown): never => {
+    if (e instanceof ApiError || e instanceof OfflineError) throw new Error(e.message);
+    throw e;
+  };
+
+  /** تعديل بيانات المصنع يتبعت للسيرفر. الرفض بيرجّع اللي السيرفر قاله */
+  const pushWorkspace = (ws: Workspace, patch: Partial<Workspace>) => {
+    void request<Workspace>("PATCH", `/workspaces/${ws.factoryId}`, { patch })
+      .then((saved) => {
+        setWorkspaces((rows) => {
+          const next = rows.map((w) => (w.factoryId === ws.factoryId ? { ...w, ...saved, dbKey: w.dbKey, cloud: true } : w));
+          saveWorkspaces(next);
+          return next;
+        });
+      })
+      .catch((e) => {
+        toast.error(e instanceof Error ? e.message : "مش قادر يحفظ بيانات المصنع على السيرفر.");
+        setWorkspaces((rows) => {
+          const next = rows.map((w) => (w.factoryId === ws.factoryId ? ws : w));
+          saveWorkspaces(next);
+          return next;
+        });
+      });
   };
 
   const api = useMemo<FactoryApi>(() => {
@@ -1228,6 +1311,27 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
         if (accounts.some((a) => a.email === email)) throw new Error("الإيميل ده مسجّل بالفعل — تقدر تدخل بيه.");
         if (!checkPassword(input.password).ok) throw new Error("كلمة السر مش مطابقة للشروط.");
         if (!input.termsAccepted) throw new Error("لازم توافق على الشروط.");
+        if (cloudOn()) {
+          /* الحساب والمصنع على السيرفر — الجهاز بيشيل نسخة بس */
+          try {
+            const me = await request<Me>("POST", "/auth/signup", {
+              fullName: input.fullName.trim(),
+              email,
+              phone: input.phone.trim(),
+              countryCode: input.countryCode,
+              password: input.password,
+              termsAccepted: input.termsAccepted,
+              remember: true,
+            });
+            const rows = adoptMe(me);
+            const account = { ...me.account, cloud: true };
+            setAccounts(loadAccounts());
+            await spawnCloudFactory(factory, account, rows);
+          } catch (e) {
+            cloudFail(e);
+          }
+          return;
+        }
         const salt = randomSalt();
         const account: UserAccount = {
           id: nid(),
@@ -1254,6 +1358,29 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
          * مساحة ولا داتا تجريبية هو ماطلبهاش — والشرط الأول بيمنع إننا
          * نكتب فوق حساب حقيقي بنفس الإيميل لو حد سجّل بيه.
          */
+        if (cloudOn() && clean !== DEMO_LOGIN.email) {
+          let me: Me;
+          try {
+            me = await request<Me>("POST", "/auth/login", { email: clean, password, remember });
+          } catch (e) {
+            return cloudFail(e);
+          }
+          const spaces = adoptMe(me);
+          const account = { ...me.account, cloud: true };
+          const mine = accessibleWorkspaces(spaces, account.id);
+          /*
+           * الدفتر ييجي الأول، وبعدين الحالة كلها تتغيّر مرة واحدة. لو الحساب
+           * ظهر «داخل» قبل ما الدفتر يوصل، الراوتر بيشوف حساب من غير مصنع
+           * مفتوح ويودّيه على شاشة اختيار المصنع وهو عنده مصنع واحد.
+           */
+          if (mine.length === 1) await pullBook(mine[0].factoryId).catch(cloudFail);
+          setAccounts(loadAccounts());
+          setWorkspaces(spaces);
+          persistCurrent({ userId: account.id, factoryId: mine.length === 1 ? mine[0].factoryId : null, remember });
+          setSession(null);
+          if (mine.length === 1) enterWorkspace(mine[0].factoryId, account, spaces);
+          return mine;
+        }
         let rows = accounts;
         let spaces = workspaces;
         if (clean === DEMO_LOGIN.email && !accounts.some((a) => a.email === clean)) {
@@ -1278,21 +1405,35 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
         setSession(null);
         persistCurrent({ userId: null, factoryId: null, remember: current.remember });
         setBook({ key: "", data: emptyShell() });
+        if (user?.cloud) {
+          void request("POST", "/auth/logout", {}).catch(() => {});
+          dropCloud();
+          reloadLocal();
+        }
       },
-      enterWorkspace: (factoryId) => enterWorkspace(factoryId, user),
+      enterWorkspace: async (factoryId) => {
+        const ws = workspaces.find((w) => w.factoryId === factoryId);
+        if (ws?.cloud) await pullBook(factoryId).catch((e) => {
+          // من غير نت: يفتح من النسخة اللي على الجهاز لو موجودة
+          if (!(e instanceof OfflineError) || !localStorage.getItem(ws.dbKey)) cloudFail(e);
+        });
+        enterWorkspace(factoryId, user);
+      },
       /** رجوع لاختيار المصنع: الحساب فاضل داخل، المصنع بس اللي بيتقفل */
       leaveWorkspace: () => {
         setSession(null);
         persistCurrent({ ...current, factoryId: null });
         setBook({ key: "", data: emptyShell() });
       },
-      createWorkspace: (factory) => {
+      createWorkspace: async (factory) => {
         if (!user) throw new Error("لازم تكون داخل بحسابك.");
-        spawnFactory(factory, user);
+        if (user.cloud) await spawnCloudFactory(factory, user, workspaces).catch(cloudFail);
+        else spawnFactory(factory, user);
       },
       updateWorkspace: (patch) => {
         if (!workspace) return;
         persistWorkspaces(workspaces.map((w) => (w.factoryId === workspace.factoryId ? { ...w, ...patch } : w)));
+        if (workspace.cloud) pushWorkspace(workspace, patch);
       },
       /**
        * الحفظ بيختم النسخة. بعد الختم، القايمة بتتقرا زي ما هي —
@@ -1305,6 +1446,7 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
             w.factoryId === workspace.factoryId ? { ...w, modules, modulesV: MODULES_VERSION } : w,
           ),
         );
+        if (workspace.cloud) pushWorkspace(workspace, { modules, modulesV: MODULES_VERSION });
       },
       /**
        * الدعوات بتتسجّل في قائمة الموظفين بالمسمّى والصلاحية.
@@ -1342,6 +1484,9 @@ export function FactoryProvider({ children }: { children: ReactNode }) {
       },
       startReset: (email) => {
         const clean = email.trim().toLowerCase();
+        if (cloudOn() && clean !== DEMO_LOGIN.email && !accounts.some((a) => a.email === clean && !a.cloud)) {
+          throw new Error("استرجاع كلمة السر بالإيميل لسه بيتجهّز — كلّم الدعم يغيّرهالك.");
+        }
         const account = accounts.find((a) => a.email === clean);
         if (!account) throw new Error("مفيش حساب بالإيميل ده على الجهاز.");
         const code = sixDigitCode();

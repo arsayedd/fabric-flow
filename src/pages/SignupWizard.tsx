@@ -106,7 +106,7 @@ export function SignupWizard({ mode = "signup" }: { mode?: "signup" | "factory" 
   const commit = async () => {
     setBusy(true);
     try {
-      if (existing) createWorkspace(factoryInput());
+      if (existing) await createWorkspace(factoryInput());
       else
         await signUp(
           {

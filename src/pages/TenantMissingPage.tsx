@@ -10,7 +10,7 @@ import { ROOT_DOMAIN } from "@/store/account";
  */
 export function TenantMissingPage({ slug }: { slug: string }) {
   return (
-    <AuthShell title="الـworkspace ده مش موجود" subtitle="العنوان اللي فتحته مش مربوط بأي مصنع على الجهاز ده.">
+    <AuthShell title="الـworkspace ده مش موجود" subtitle="العنوان ده مش مربوط بمصنع من مصانعك — أو لسه مادخلتش بحسابك.">
       <div className="rounded-lg border border-border bg-card p-5">
         <SearchX className="h-6 w-6 text-muted-foreground" />
         <p className="latin mt-3 break-all text-base">
