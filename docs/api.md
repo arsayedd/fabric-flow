@@ -38,12 +38,30 @@
 | `POST` | `/api/auth/login` | `{email, password, remember}` |
 | `POST` | `/api/auth/logout` | |
 | `GET` | `/api/auth/me` | `{account, workspaces}` — و`account: null` لو مافيش حد داخل (٢٠٠ مش ٤٠١) |
+| `POST` | `/api/auth/reset/start` | `{email}` → `{ok}` — نفس الرد سواء الإيميل متسجل أو لأ |
+| `POST` | `/api/auth/reset/check` | `{email, code}` → `{ok}` أو ٤٠٠ |
+| `POST` | `/api/auth/reset/finish` | `{email, code, password}` → `{ok}` — وبيقفل كل جلسات الحساب |
 | `GET` | `/api/slugs/{slug}` | `{state: free·taken·reserved·invalid·short}` |
 | `POST` | `/api/workspaces` | `{workspace, data}` — المصنع ودفتره الأول |
 | `PATCH` | `/api/workspaces/{id}` | `{patch}` — صاحب المصنع بس |
 | `GET` | `/api/books/{id}` | `{version, data}` |
 | `GET` | `/api/books/{id}/version` | `{version}` — بيتسأل كل ١٥ ثانية |
 | `PUT` | `/api/books/{id}` | `{baseVersion, data}` → `{version}` أو ٤٠٩ `{version, data}` |
+
+### نسيت كلمة السر
+
+كود من ٦ أرقام بيتبعت على الإيميل من `no-reply@sanaa.cloud` (صندوق على Mailcow
+اللي على نفس السيرفر، `mail.growthmerce.com`، بتوقيع DKIM). الكود بيتخزن
+متشفّر، صالح ١٥ دقيقة، وبيتقفل بعد ٥ محاولات غلط. ٣ طلبات في الساعة لكل إيميل
+و١٠ لكل IP. لو `SMTP_HOST` مش متحدد (تطوير أو اختبار) الإيميل بيتكتب في اللوج.
+
+سجلات الـDNS المطلوبة على `sanaa.cloud` عشان الإيميل مايروحش سبام:
+
+| النوع | الاسم | القيمة |
+|---|---|---|
+| TXT | `@` | `v=spf1 ip4:187.127.79.131 ~all` |
+| TXT | `dkim._domainkey` | من Mailcow: `get/dkim/sanaa.cloud` |
+| TXT | `_dmarc` | `v=DMARC1; p=none` |
 
 ### الصلاحيات على الدفتر
 
@@ -95,7 +113,7 @@
 |---|---|
 | الخدمة | `systemctl status sanaa-api` — بتسمع على `127.0.0.1:8790` |
 | الباينري | `/usr/local/bin/sanaa-api` (المصدر في `/opt/sanaa/src`) |
-| الإعدادات | `/opt/sanaa/api.env` (صلاحية ٦٠٠) |
+| الإعدادات | `/opt/sanaa/api.env` (صلاحية ٦٠٠) — فيه كمان `SMTP_HOST` و`SMTP_PORT` و`SMTP_USER` و`SMTP_PASS` و`MAIL_FROM` |
 | الداتا بيز | كونتينر `sanaa-db` (postgres:17-alpine) على `127.0.0.1:5440`، الداتا في `/opt/sanaa/pgdata` |
 | كلمة سر الداتا بيز | `/opt/sanaa/db.secret` (صلاحية ٦٠٠) |
 | النسخ الاحتياطية | `/opt/sanaa/backups` — `sanaa-backup` من `/etc/cron.d/sanaa-backup` |

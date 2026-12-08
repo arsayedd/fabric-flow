@@ -10,22 +10,39 @@ import { useFactory } from "@/store/context";
 
 /** نسيت كلمة السر: إيميل → كود → كلمة سر جديدة → تم */
 export function ForgotPasswordPage() {
-  const { startReset, finishReset } = useFactory();
+  const { startReset, checkReset, finishReset } = useFactory();
   const nav = useNavigate();
   const [stage, setStage] = useState<"email" | "code" | "password" | "done">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [sent, setSent] = useState("");
+  /** الكود نفسه لو الحساب على الجهاز بس، و`null` لو اتبعت على الإيميل */
+  const [sent, setSent] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const send = () => {
+  const send = async () => {
+    setBusy(true);
     try {
-      setSent(startReset(email));
+      setSent(await startReset(email));
+      setCode("");
       setStage("code");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "مش قادر يبعت الكود.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verify = async () => {
+    setBusy(true);
+    try {
+      await checkReset(email, code);
+      setStage("password");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "الكود غلط.");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -75,16 +92,25 @@ export function ForgotPasswordPage() {
         </Field>
 
         {stage === "email" ? (
-          <Button size="lg" className="w-full" onClick={send} disabled={!email.trim()}>
-            ابعت كود التأكيد
+          <Button size="lg" className="w-full" onClick={send} disabled={busy || !email.trim()}>
+            {busy ? "بيتبعت..." : "ابعت كود التأكيد"}
           </Button>
         ) : null}
 
         {stage === "code" ? (
           <>
             <div className="rounded-md border border-accent/30 bg-accent-soft p-3 text-sm leading-6">
-              مفيش سيرفر إيميل في النسخة الحالية، فالكود بيتعرض هنا:{" "}
-              <span className="latin font-medium">{sent}</span>
+              {sent ? (
+                <>
+                  الحساب ده متسجل على الجهاز ده بس، فالكود بيتعرض هنا:{" "}
+                  <span className="latin font-medium">{sent}</span>
+                </>
+              ) : (
+                <>
+                  لو الإيميل ده متسجل عندنا، هيوصلك عليه كود من ٦ أرقام خلال دقيقة. الكود صالح ١٥ دقيقة — بُص في
+                  السبام لو مالقيتوش.
+                </>
+              )}
             </div>
             <Field label="كود التأكيد">
               <Input
@@ -95,9 +121,16 @@ export function ForgotPasswordPage() {
                 placeholder="______"
               />
             </Field>
-            <Button size="lg" className="w-full" onClick={() => setStage("password")} disabled={code.length !== 6}>
-              تأكيد
+            <Button size="lg" className="w-full" onClick={verify} disabled={busy || code.length !== 6}>
+              {busy ? "بيتأكد..." : "تأكيد"}
             </Button>
+            <button
+              type="button"
+              className="w-full text-center text-sm text-muted-foreground underline underline-offset-4"
+              onClick={() => setStage("email")}
+            >
+              غيّر الإيميل أو ابعت كود جديد
+            </button>
           </>
         ) : null}
 

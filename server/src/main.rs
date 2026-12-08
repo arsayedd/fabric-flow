@@ -11,7 +11,9 @@ mod access;
 mod auth;
 mod books;
 mod error;
+mod mail;
 mod perms;
+mod reset;
 mod workspaces;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -29,6 +31,7 @@ pub struct AppState {
     pub db: sqlx::PgPool,
     pub cfg: Arc<Config>,
     pub limiter: Arc<auth::Limiter>,
+    pub mailer: Arc<mail::Mailer>,
 }
 
 pub struct Config {
@@ -60,12 +63,15 @@ async fn main() {
         .expect("مش قادر أوصل للداتا بيز");
     sqlx::migrate!("./migrations").run(&db).await.expect("الـmigrations فشلت");
 
-    let state = AppState { db: db.clone(), cfg: Arc::new(cfg), limiter: Arc::new(auth::Limiter::default()) };
+    let state = AppState { db: db.clone(), cfg: Arc::new(cfg), limiter: Arc::new(auth::Limiter::default()),
+        mailer: Arc::new(mail::Mailer::from_env()),
+    };
 
     // الجلسات المنتهية بتتمسح كل ساعة
     tokio::spawn(async move {
         loop {
             let _ = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&db).await;
+            let _ = sqlx::query("DELETE FROM password_resets WHERE expires_at < now()").execute(&db).await;
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
@@ -76,6 +82,9 @@ async fn main() {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
+        .route("/api/auth/reset/start", post(reset::start))
+        .route("/api/auth/reset/check", post(reset::check))
+        .route("/api/auth/reset/finish", post(reset::finish))
         .route("/api/slugs/{slug}", get(workspaces::slug_state))
         .route("/api/workspaces", post(workspaces::create))
         .route("/api/workspaces/{id}", patch(workspaces::update))
